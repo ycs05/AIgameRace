@@ -1,0 +1,991 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>灵尾 · Wisp Tail</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    background: #04050c;
+    touch-action: none;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                 "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  canvas { display: block; position: absolute; inset: 0; }
+
+  /* ---------- HUD ---------- */
+  #hud {
+    position: absolute; top: 18px; left: 20px;
+    display: flex; gap: 22px;
+    pointer-events: none;
+    transition: opacity .35s;
+  }
+  #hud.hidden { opacity: 0; }
+  .hud-item { display: flex; align-items: baseline; gap: 7px; }
+  .hud-item .lbl {
+    font-size: 11px; letter-spacing: .14em;
+    color: rgba(140, 205, 240, .55);
+    text-transform: uppercase;
+  }
+  .hud-item .val {
+    font-size: 19px; font-weight: 600;
+    color: #a8ecff;
+    text-shadow: 0 0 14px rgba(90, 200, 255, .65);
+    font-variant-numeric: tabular-nums;
+  }
+  #val-time.warn { color: #ff8080; text-shadow: 0 0 14px rgba(255, 90, 90, .7); }
+
+  /* ---------- 语言切换 ---------- */
+  #lang {
+    position: absolute; top: 16px; right: 18px;
+    padding: 7px 16px;
+    font-size: 12px; letter-spacing: .08em;
+    color: #9fe4ff; cursor: pointer;
+    background: rgba(18, 38, 66, .55);
+    border: 1px solid rgba(110, 200, 255, .32);
+    border-radius: 999px;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    transition: all .2s;
+    z-index: 20;
+  }
+  #lang:hover { background: rgba(30, 60, 100, .8); border-color: rgba(150, 225, 255, .7); }
+
+  /* ---------- 覆盖层 ---------- */
+  #overlay {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    text-align: center;
+    padding: 28px;
+    background: radial-gradient(circle at 50% 45%,
+                rgba(12, 26, 52, .72) 0%,
+                rgba(4, 5, 12, .94) 70%);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    z-index: 10;
+    transition: opacity .4s;
+  }
+  #overlay.hidden { opacity: 0; pointer-events: none; }
+
+  #ov-title {
+    font-size: clamp(38px, 8vw, 68px);
+    font-weight: 200;
+    letter-spacing: .22em;
+    color: #d8f6ff;
+    text-shadow: 0 0 36px rgba(90, 200, 255, .55),
+                 0 0 80px rgba(80, 150, 255, .3);
+    margin-bottom: 6px;
+    padding-left: .22em;
+  }
+  #ov-sub {
+    font-size: 12px; letter-spacing: .32em;
+    color: rgba(130, 195, 235, .5);
+    text-transform: uppercase;
+    margin-bottom: 30px;
+  }
+  #ov-desc {
+    font-size: 15px; line-height: 2;
+    color: rgba(185, 220, 245, .82);
+    white-space: pre-line;
+    max-width: 460px;
+    margin-bottom: 36px;
+  }
+  #ov-btn {
+    padding: 13px 48px;
+    font-size: 15px; letter-spacing: .2em;
+    color: #04050c;
+    background: linear-gradient(180deg, #c6f4ff, #6ecbff);
+    border: none; border-radius: 999px;
+    cursor: pointer;
+    font-weight: 600;
+    box-shadow: 0 0 34px rgba(110, 205, 255, .5),
+                0 0 70px rgba(90, 170, 255, .22);
+    transition: transform .16s, box-shadow .16s;
+    font-family: inherit;
+  }
+  #ov-btn:hover { transform: translateY(-2px) scale(1.03);
+                  box-shadow: 0 0 46px rgba(140, 225, 255, .75),
+                              0 0 90px rgba(90, 170, 255, .35); }
+  #ov-btn:active { transform: translateY(0) scale(.98); }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud" class="hidden">
+  <div class="hud-item"><span class="lbl" id="lbl-level">关卡</span><span class="val" id="val-level">1</span></div>
+  <div class="hud-item"><span class="lbl" id="lbl-orbs">灵球</span><span class="val" id="val-orbs">0/3</span></div>
+  <div class="hud-item"><span class="lbl" id="lbl-time">时间</span><span class="val" id="val-time">45</span></div>
+</div>
+
+<button id="lang">EN</button>
+
+<div id="overlay">
+  <div id="ov-title">灵尾</div>
+  <div id="ov-sub">Wisp Tail</div>
+  <div id="ov-desc"></div>
+  <button id="ov-btn">开始</button>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* =========================================================
+     0. 多语言
+     ========================================================= */
+  const STR = {
+    zh: {
+      title: '灵尾',
+      sub: 'WISP TAIL',
+      menuDesc: '你没有手。\n只有一条永远不会停下的尾巴。\n\n移动鼠标（或手指）甩动它，\n把灵球扫进传送门。',
+      start: '开 始',
+      level: '关卡',
+      orbs: '灵球',
+      time: '时间',
+      timeUp: '时间到',
+      reached: '你抵达了第 {n} 关',
+      retry: '再 来 一 次',
+      clear: '第 {n} 关  完成',
+    },
+    en: {
+      title: 'Wisp Tail',
+      sub: '灵 尾',
+      menuDesc: 'No hands.\nOnly a tail that never stops swinging.\n\nMove your mouse (or finger) to whip it,\nand knock orbs into the portal.',
+      start: 'START',
+      level: 'Level',
+      orbs: 'Orbs',
+      time: 'Time',
+      timeUp: 'Time Up',
+      reached: 'You reached level {n}',
+      retry: 'TRY  AGAIN',
+      clear: 'Level {n}  clear',
+    }
+  };
+
+  /* =========================================================
+     1. DOM
+     ========================================================= */
+  const canvas   = document.getElementById('game');
+  const ctx      = canvas.getContext('2d');
+  const overlay  = document.getElementById('overlay');
+  const ovTitle  = document.getElementById('ov-title');
+  const ovSub    = document.getElementById('ov-sub');
+  const ovDesc   = document.getElementById('ov-desc');
+  const ovBtn    = document.getElementById('ov-btn');
+  const langBtn  = document.getElementById('lang');
+  const hud      = document.getElementById('hud');
+  const lblLevel = document.getElementById('lbl-level');
+  const lblOrbs  = document.getElementById('lbl-orbs');
+  const lblTime  = document.getElementById('lbl-time');
+  const valLevel = document.getElementById('val-level');
+  const valOrbs  = document.getElementById('val-orbs');
+  const valTime  = document.getElementById('val-time');
+
+  /* =========================================================
+     2. 常量 / 状态
+     ========================================================= */
+  const TAIL_N     = 30;    // 尾巴节点数
+  const SEG_LEN    = 8;     // 节点间距
+  const NODE_R     = 4;     // 节点碰撞半径
+  const MAX_ORB_V  = 24;    // 灵球最大速度(px/帧)
+  const FIXED_DT   = 1 / 60;
+
+  const S = {
+    state: 'menu',       // menu | playing | levelclear | gameover
+    lang: 'zh',
+    level: 1,
+    timeLeft: 0,
+    levelTotal: 0,
+    collected: 0,
+    clearTimer: 0,
+    time: 0,
+    overlayAction: null
+  };
+
+  let W = 0, H = 0, DPR = 1;
+  let mouse = { x: 0, y: 0 };
+  let head  = { x: 0, y: 0 };
+  let tail  = [];
+  let orbs  = [];
+  let portals = [];
+  let voids = [];
+  let particles = [];
+  let stars = [];
+
+  /* =========================================================
+     3. 音频（极简合成器）
+     ========================================================= */
+  let audioCtx = null;
+  function initAudio() {
+    if (!audioCtx) {
+      try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+      catch (e) { audioCtx = null; }
+    }
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  }
+  function beep(freq, dur, type, vol) {
+    if (!audioCtx) return;
+    const t = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type || 'sine';
+    osc.frequency.setValueAtTime(freq, t);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(vol || 0.06, t + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(t);
+    osc.stop(t + dur + 0.02);
+  }
+
+  /* =========================================================
+     4. 画布尺寸
+     ========================================================= */
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width  = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    canvas.style.width  = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    makeStars();
+    // 防止物体跑到屏幕外
+    clampAll();
+  }
+
+  function clampAll() {
+    for (const o of orbs) {
+      o.x = Math.max(o.r, Math.min(W - o.r, o.x));
+      o.y = Math.max(o.r, Math.min(H - o.r, o.y));
+    }
+    for (const p of portals) {
+      p.x = Math.max(p.r + 20, Math.min(W - p.r - 20, p.x));
+      p.y = Math.max(p.r + 20, Math.min(H - p.r - 20, p.y));
+    }
+    for (const v of voids) {
+      v.x = Math.max(v.r, Math.min(W - v.r, v.x));
+      v.y = Math.max(v.r, Math.min(H - v.r, v.y));
+    }
+    mouse.x = Math.max(0, Math.min(W, mouse.x));
+    mouse.y = Math.max(0, Math.min(H, mouse.y));
+  }
+
+  function makeStars() {
+    stars = [];
+    const n = Math.max(60, Math.floor((W * H) / 11000));
+    for (let i = 0; i < n; i++) {
+      stars.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        r: Math.random() * 1.1 + 0.3,
+        a: Math.random() * 0.45 + 0.15,
+        sp: Math.random() * 2 + 0.5,
+        ph: Math.random() * 6.2832
+      });
+    }
+  }
+
+  /* =========================================================
+     5. 尾巴
+     ========================================================= */
+  function resetTail() {
+    head.x = mouse.x;
+    head.y = mouse.y;
+    tail = [];
+    for (let i = 0; i < TAIL_N; i++) {
+      const x = head.x - i * SEG_LEN;
+      const y = head.y;
+      tail.push({ x, y, px: x, py: y });
+    }
+  }
+
+  function updateTail() {
+    // 头部平滑跟随
+    head.x += (mouse.x - head.x) * 0.42;
+    head.y += (mouse.y - head.y) * 0.42;
+
+    tail[0].px = tail[0].x;
+    tail[0].py = tail[0].y;
+    tail[0].x = head.x;
+    tail[0].y = head.y;
+
+    // Verlet 积分
+    for (let i = 1; i < tail.length; i++) {
+      const n = tail[i];
+      const vx = (n.x - n.px) * 0.95;
+      const vy = (n.y - n.py) * 0.95;
+      n.px = n.x;
+      n.py = n.y;
+      n.x += vx;
+      n.y += vy;
+    }
+
+    // 距离约束迭代
+    for (let it = 0; it < 4; it++) {
+      for (let i = 1; i < tail.length; i++) {
+        const a = tail[i - 1];
+        const b = tail[i];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d = Math.sqrt(dx * dx + dy * dy) || 0.0001;
+        const diff = (d - SEG_LEN) / d;
+
+        if (i === 1) {
+          // 第 0 节钉在头部
+          b.x -= dx * diff;
+          b.y -= dy * diff;
+        } else {
+          a.x += dx * diff * 0.5;
+          a.y += dy * diff * 0.5;
+          b.x -= dx * diff * 0.5;
+          b.y -= dy * diff * 0.5;
+        }
+      }
+    }
+  }
+
+  /* =========================================================
+     6. 关卡生成
+     ========================================================= */
+  function startLevel(n) {
+    S.level = n;
+    S.state = 'playing';
+    S.clearTimer = 0;
+    overlay.classList.add('hidden');
+    hud.classList.remove('hidden');
+
+    orbs = [];
+    portals = [];
+    voids = [];
+    particles = [];
+
+    const pad = 100;
+    const orbCount = Math.min(3 + (n - 1), 8);
+    S.levelTotal = orbCount;
+    S.collected = 0;
+    S.timeLeft = 20 + orbCount * 6;
+
+    // --- 传送门 ---
+    const pR = Math.max(34, 56 - (n - 1) * 3);
+    portals.push({
+      x: pad + Math.random() * Math.max(1, W - pad * 2),
+      y: pad + Math.random() * Math.max(1, H - pad * 2),
+      r: pR,
+      vx: (Math.random() - 0.5) * 0.9,
+      vy: (Math.random() - 0.5) * 0.9,
+      angle: Math.random() * 6.28
+    });
+
+    // --- 虚空陷阱（第 2 关起） ---
+    const voidCount = Math.min(3, n - 1);
+    for (let i = 0; i < voidCount; i++) {
+      let vx, vy, ok, tries = 0;
+      do {
+        ok = true;
+        vx = pad + Math.random() * Math.max(1, W - pad * 2);
+        vy = pad + Math.random() * Math.max(1, H - pad * 2);
+        for (const p of portals) if (Math.hypot(vx - p.x, vy - p.y) < p.r + 140) ok = false;
+        for (const v of voids)   if (Math.hypot(vx - v.x, vy - v.y) < 150) ok = false;
+        tries++;
+      } while (!ok && tries < 60);
+      voids.push({
+        x: vx, y: vy,
+        r: 34 + Math.random() * 22,
+        phase: Math.random() * 6.2832
+      });
+    }
+
+    // --- 灵球 ---
+    for (let i = 0; i < orbCount; i++) {
+      let x, y, ok, tries = 0;
+      do {
+        ok = true;
+        x = pad + Math.random() * Math.max(1, W - pad * 2);
+        y = pad + Math.random() * Math.max(1, H - pad * 2);
+        for (const p of portals) if (Math.hypot(x - p.x, y - p.y) < p.r + 150) ok = false;
+        for (const v of voids)   if (Math.hypot(x - v.x, y - v.y) < v.r + 85)  ok = false;
+        for (const o of orbs)    if (Math.hypot(x - o.x, y - o.y) < 95)        ok = false;
+        tries++;
+      } while (!ok && tries < 60);
+
+      orbs.push({
+        x, y, vx: 0, vy: 0, r: 12,
+        hue: 160 + Math.random() * 45,
+        pulse: Math.random() * 6.2832,
+        dead: false
+      });
+    }
+
+    updateHUD();
+  }
+
+  /* =========================================================
+     7. 更新逻辑
+     ========================================================= */
+  function update() {
+    S.time += FIXED_DT;
+
+    if (S.state === 'menu') {
+      updateTail();
+      updateParticles();
+      return;
+    }
+
+    if (S.state === 'levelclear') {
+      updateTail();
+      updateParticles();
+      S.clearTimer -= FIXED_DT;
+      if (S.clearTimer <= 0) startLevel(S.level + 1);
+      return;
+    }
+
+    if (S.state !== 'playing') {
+      updateParticles();
+      return;
+    }
+
+    S.timeLeft -= FIXED_DT;
+    if (S.timeLeft <= 0) {
+      S.timeLeft = 0;
+      gameOver();
+      return;
+    }
+
+    updateTail();
+    updatePortals();
+    updateOrbs();
+    updateParticles();
+    updateHUD();
+  }
+
+  function updatePortals() {
+    for (const p of portals) {
+      p.x += p.vx;
+      p.y += p.vy;
+      const m = p.r + 20;
+      if (p.x < m)     { p.x = m;     p.vx = Math.abs(p.vx); }
+      if (p.x > W - m) { p.x = W - m; p.vx = -Math.abs(p.vx); }
+      if (p.y < m)     { p.y = m;     p.vy = Math.abs(p.vy); }
+      if (p.y > H - m) { p.y = H - m; p.vy = -Math.abs(p.vy); }
+      p.angle += 0.011;
+    }
+  }
+
+  function updateOrbs() {
+    for (const o of orbs) {
+      if (o.dead) continue;
+      o.pulse += 0.05;
+
+      /* ---- 尾巴推挤 ---- */
+      for (let i = 0; i < tail.length; i++) {
+        const nd = tail[i];
+        const dx = o.x - nd.x;
+        const dy = o.y - nd.y;
+        const d2 = dx * dx + dy * dy;
+        const minD = o.r + NODE_R;
+        if (d2 < minD * minD) {
+          const d = Math.sqrt(d2) || 0.0001;
+          const nx = dx / d;
+          const ny = dy / d;
+          o.x = nd.x + nx * minD;
+          o.y = nd.y + ny * minD;
+
+          const nvx = nd.x - nd.px;
+          const nvy = nd.y - nd.py;
+          const ns = Math.sqrt(nvx * nvx + nvy * nvy);
+          const push = Math.min(ns, 20) * 0.55;
+          o.vx += nx * push;
+          o.vy += ny * push;
+        }
+      }
+
+      /* ---- 传送门吸引 / 收球 ---- */
+      for (const p of portals) {
+        const dx = p.x - o.x;
+        const dy = p.y - o.y;
+        const d = Math.sqrt(dx * dx + dy * dy) || 0.0001;
+        const range = p.r * 3.2;
+        if (d < range) {
+          const f = (1 - d / range) * 0.45;
+          o.vx += (dx / d) * f;
+          o.vy += (dy / d) * f;
+        }
+        if (d < p.r * 0.85) {
+          collectOrb(o, p);
+          break;
+        }
+      }
+      if (o.dead) continue;
+
+      /* ---- 虚空 ---- */
+      for (const v of voids) {
+        const dx = o.x - v.x;
+        const dy = o.y - v.y;
+        const rr = v.r * 0.85;
+        if (dx * dx + dy * dy < rr * rr) {
+          respawnOrb(o);
+          break;
+        }
+      }
+
+      /* ---- 积分 ---- */
+      o.x += o.vx;
+      o.y += o.vy;
+      o.vx *= 0.988;
+      o.vy *= 0.988;
+
+      const sp = Math.sqrt(o.vx * o.vx + o.vy * o.vy);
+      if (sp > MAX_ORB_V) {
+        o.vx *= MAX_ORB_V / sp;
+        o.vy *= MAX_ORB_V / sp;
+      }
+
+      /* ---- 墙壁 ---- */
+      if (o.x < o.r)     { o.x = o.r;     o.vx =  Math.abs(o.vx) * 0.7; }
+      if (o.x > W - o.r) { o.x = W - o.r; o.vx = -Math.abs(o.vx) * 0.7; }
+      if (o.y < o.r)     { o.y = o.r;     o.vy =  Math.abs(o.vy) * 0.7; }
+      if (o.y > H - o.r) { o.y = H - o.r; o.vy = -Math.abs(o.vy) * 0.7; }
+    }
+
+    /* ---- 球球碰撞 ---- */
+    for (let i = 0; i < orbs.length; i++) {
+      const a = orbs[i];
+      if (a.dead) continue;
+      for (let j = i + 1; j < orbs.length; j++) {
+        const b = orbs[j];
+        if (b.dead) continue;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d2 = dx * dx + dy * dy;
+        const minD = a.r + b.r;
+        if (d2 < minD * minD && d2 > 0.0001) {
+          const d = Math.sqrt(d2);
+          const nx = dx / d;
+          const ny = dy / d;
+          const overlap = (minD - d) * 0.5;
+          a.x -= nx * overlap; a.y -= ny * overlap;
+          b.x += nx * overlap; b.y += ny * overlap;
+
+          const avx = a.vx, avy = a.vy;
+          a.vx = b.vx * 0.6 + avx * 0.4 - nx * 1.6;
+          a.vy = b.vy * 0.6 + avy * 0.4 - ny * 1.6;
+          b.vx = avx * 0.6 + b.vx * 0.4 + nx * 1.6;
+          b.vy = avy * 0.6 + b.vy * 0.4 + ny * 1.6;
+        }
+      }
+    }
+
+    /* ---- 清理 ---- */
+    for (let i = orbs.length - 1; i >= 0; i--) {
+      if (orbs[i].dead) orbs.splice(i, 1);
+    }
+
+    if (orbs.length === 0 && S.state === 'playing') levelComplete();
+  }
+
+  function collectOrb(o, p) {
+    o.dead = true;
+    S.collected++;
+    spawnBurst(p.x, p.y, 'rgba(150, 240, 255, 1)', 22);
+    beep(520 + S.collected * 70, 0.18, 'sine', 0.07);
+    updateHUD();
+  }
+
+  function respawnOrb(o) {
+    spawnBurst(o.x, o.y, 'rgba(180, 90, 255, 1)', 14);
+    beep(130, 0.16, 'sawtooth', 0.045);
+    const pad = 90;
+    let x, y, ok, tries = 0;
+    do {
+      ok = true;
+      x = pad + Math.random() * Math.max(1, W - pad * 2);
+      y = pad + Math.random() * Math.max(1, H - pad * 2);
+      for (const p of portals) if (Math.hypot(x - p.x, y - p.y) < p.r + 160) ok = false;
+      for (const v of voids)   if (Math.hypot(x - v.x, y - v.y) < v.r + 100) ok = false;
+      tries++;
+    } while (!ok && tries < 40);
+    o.x = x;
+    o.y = y;
+    o.vx = 0;
+    o.vy = 0;
+  }
+
+  /* =========================================================
+     8. 粒子
+     ========================================================= */
+  function spawnBurst(x, y, color, n) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = Math.random() * 3 + 0.4;
+      particles.push({
+        x, y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        life: 1,
+        decay: 0.018 + Math.random() * 0.022,
+        r: 1 + Math.random() * 2.4,
+        color
+      });
+    }
+  }
+
+  function updateParticles() {
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vx *= 0.955;
+      p.vy *= 0.955;
+      p.life -= p.decay;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+  }
+
+  /* =========================================================
+     9. 渲染
+     ========================================================= */
+  function render() {
+    ctx.fillStyle = '#04050c';
+    ctx.fillRect(0, 0, W, H);
+
+    drawStars();
+    drawVoids();
+    drawPortals();
+    drawOrbs();
+    drawTail();
+    drawHead();
+    drawParticles();
+
+    if (S.state === 'levelclear') {
+      const t = STR[S.lang];
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, S.clearTimer * 2.2);
+      ctx.fillStyle = '#c8f2ff';
+      ctx.font = '300 26px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = 'rgba(100, 210, 255, .8)';
+      ctx.shadowBlur = 30;
+      ctx.fillText(t.clear.replace('{n}', S.level), W / 2, H / 2);
+      ctx.restore();
+    }
+  }
+
+  function drawStars() {
+    for (const s of stars) {
+      const tw = 0.5 + 0.5 * Math.sin(S.time * s.sp + s.ph);
+      ctx.globalAlpha = s.a * (0.35 + tw * 0.65);
+      ctx.fillStyle = '#cfe9ff';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, 6.2832);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawVoids() {
+    for (const v of voids) {
+      const wob = Math.sin(S.time * 1.6 + v.phase) * 3;
+      const R = v.r + wob;
+      ctx.save();
+      ctx.translate(v.x, v.y);
+
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, R);
+      g.addColorStop(0,    'rgba(12, 0, 26, 0.98)');
+      g.addColorStop(0.62, 'rgba(58, 10, 92, 0.72)');
+      g.addColorStop(1,    'rgba(96, 22, 150, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, R, 0, 6.2832);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(176, 88, 255, .45)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, R * 0.94, 0, 6.2832);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  }
+
+  function drawPortals() {
+    for (const p of portals) {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+
+      const g = ctx.createRadialGradient(0, 0, p.r * 0.4, 0, 0, p.r * 1.7);
+      g.addColorStop(0, 'rgba(120, 200, 255, 0.22)');
+      g.addColorStop(1, 'rgba(120, 200, 255, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, p.r * 1.7, 0, 6.2832);
+      ctx.fill();
+
+      ctx.rotate(p.angle);
+      ctx.strokeStyle = 'rgba(150, 232, 255, .85)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([11, 9]);
+      ctx.beginPath();
+      ctx.arc(0, 0, p.r, 0, 6.2832);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.rotate(-p.angle * 2.4);
+      ctx.strokeStyle = 'rgba(255, 255, 255, .42)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, p.r * 0.74, 0.6, 4.2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, p.r * 0.74, 3.75, 6.0);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  }
+
+  function drawOrbs() {
+    for (const o of orbs) {
+      if (o.dead) continue;
+      const pr = o.r * (1 + Math.sin(o.pulse) * 0.06);
+      const g = ctx.createRadialGradient(o.x, o.y, 0, o.x, o.y, pr * 2.6);
+      g.addColorStop(0,    'hsla(' + o.hue + ', 100%, 92%, 1)');
+      g.addColorStop(0.22, 'hsla(' + o.hue + ', 100%, 70%, .85)');
+      g.addColorStop(0.55, 'hsla(' + o.hue + ', 100%, 58%, .28)');
+      g.addColorStop(1,    'hsla(' + o.hue + ', 100%, 50%, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, pr * 2.6, 0, 6.2832);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(240, 255, 255, .95)';
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, pr * 0.42, 0, 6.2832);
+      ctx.fill();
+    }
+  }
+
+  function drawTail() {
+    if (tail.length < 3) return;
+
+    const layers = [
+      { w: 17, c: 'rgba(56, 132, 255, 0.07)' },
+      { w: 11, c: 'rgba(88, 196, 255, 0.14)' },
+      { w: 6,  c: 'rgba(150, 228, 255, 0.45)' },
+      { w: 2.4,c: 'rgba(228, 250, 255, 0.92)' }
+    ];
+
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    for (const L of layers) {
+      ctx.beginPath();
+      ctx.moveTo(tail[0].x, tail[0].y);
+      for (let i = 1; i < tail.length - 1; i++) {
+        const mx = (tail[i].x + tail[i + 1].x) * 0.5;
+        const my = (tail[i].y + tail[i + 1].y) * 0.5;
+        ctx.quadraticCurveTo(tail[i].x, tail[i].y, mx, my);
+      }
+      ctx.lineWidth = L.w;
+      ctx.strokeStyle = L.c;
+      ctx.stroke();
+    }
+  }
+
+  function drawHead() {
+    const g = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 34);
+    g.addColorStop(0,    'rgba(255, 255, 255, 0.95)');
+    g.addColorStop(0.22, 'rgba(160, 236, 255, 0.72)');
+    g.addColorStop(0.55, 'rgba(80, 168, 255, 0.22)');
+    g.addColorStop(1,    'rgba(60, 120, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, 34, 0, 6.2832);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, 5, 0, 6.2832);
+    ctx.fill();
+  }
+
+  function drawParticles() {
+    for (const p of particles) {
+      ctx.globalAlpha = Math.max(0, p.life);
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r * p.life, 0, 6.2832);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* =========================================================
+     10. HUD / 覆盖层 / 语言
+     ========================================================= */
+  function updateHUD() {
+    valLevel.textContent = S.level;
+    valOrbs.textContent = S.collected + '/' + S.levelTotal;
+    const t = Math.ceil(S.timeLeft);
+    valTime.textContent = t;
+    valTime.classList.toggle('warn', t <= 10);
+  }
+
+  function applyLangText() {
+    const t = STR[S.lang];
+    lblLevel.textContent = t.level;
+    lblOrbs.textContent = t.orbs;
+    lblTime.textContent = t.time;
+    langBtn.textContent = S.lang === 'zh' ? 'EN' : '中文';
+    document.documentElement.lang = S.lang === 'zh' ? 'zh-CN' : 'en';
+  }
+
+  function showOverlay(title, sub, desc, btnText, action) {
+    ovTitle.textContent = title;
+    ovSub.textContent = sub;
+    ovDesc.textContent = desc;
+    ovBtn.textContent = btnText;
+    S.overlayAction = action;
+    overlay.classList.remove('hidden');
+    hud.classList.add('hidden');
+  }
+
+  function showMenu() {
+    S.state = 'menu';
+    const t = STR[S.lang];
+    showOverlay(t.title, t.sub, t.menuDesc, t.start, function () {
+      startLevel(1);
+    });
+  }
+
+  function showGameOver() {
+    const t = STR[S.lang];
+    showOverlay(
+      t.timeUp,
+      t.title,
+      t.reached.replace('{n}', S.level),
+      t.retry,
+      function () { startLevel(1); }
+    );
+  }
+
+  function gameOver() {
+    S.state = 'gameover';
+    beep(190, 0.45, 'sawtooth', 0.06);
+    showGameOver();
+  }
+
+  function levelComplete() {
+    S.state = 'levelclear';
+    S.clearTimer = 1.4;
+    beep(680, 0.12, 'sine', 0.06);
+    setTimeout(function () { beep(920, 0.22, 'sine', 0.055); }, 110);
+  }
+
+  /* =========================================================
+     11. 事件
+     ========================================================= */
+  window.addEventListener('pointermove', function (e) {
+    mouse.x = e.clientX;
+    mouse.y = e.clientY;
+  }, { passive: true });
+
+  window.addEventListener('pointerdown', function (e) {
+    initAudio();
+    mouse.x = e.clientX;
+    mouse.y = e.clientY;
+  }, { passive: true });
+
+  window.addEventListener('touchmove', function (e) {
+    if (e.touches.length) {
+      mouse.x = e.touches[0].clientX;
+      mouse.y = e.touches[0].clientY;
+    }
+  }, { passive: true });
+
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', function () {
+    setTimeout(resize, 120);
+  });
+  window.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+  ovBtn.addEventListener('click', function () {
+    initAudio();
+    if (S.overlayAction) S.overlayAction();
+  });
+
+  langBtn.addEventListener('click', function (e) {
+    e.stopPropagation();
+    S.lang = (S.lang === 'zh') ? 'en' : 'zh';
+    applyLangText();
+    if (S.state === 'menu')      showMenu();
+    else if (S.state === 'gameover') showGameOver();
+  });
+
+  document.addEventListener('visibilitychange', function () {
+    if (audioCtx && document.hidden && audioCtx.state === 'running') {
+      audioCtx.suspend();
+    } else if (audioCtx && !document.hidden) {
+      audioCtx.resume();
+    }
+  });
+
+  /* =========================================================
+     12. 主循环
+     ========================================================= */
+  let lastT = performance.now();
+  let acc = 0;
+
+  function loop(now) {
+    requestAnimationFrame(loop);
+
+    let dt = (now - lastT) / 1000;
+    lastT = now;
+    if (dt > 0.25) dt = 0.25;
+
+    if (!document.hidden) {
+      acc += dt;
+      let guard = 0;
+      while (acc >= FIXED_DT && guard < 5) {
+        update();
+        acc -= FIXED_DT;
+        guard++;
+      }
+      if (guard >= 5) acc = 0;
+    }
+
+    render();
+  }
+
+  /* =========================================================
+     13. 初始化
+     ========================================================= */
+  function init() {
+    resize();
+    mouse.x = W / 2;
+    mouse.y = H / 2;
+    resetTail();
+    applyLangText();
+    showMenu();
+    requestAnimationFrame(function (t) {
+      lastT = t;
+      requestAnimationFrame(loop);
+    });
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
