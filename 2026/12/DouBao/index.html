@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>无掌浮灵 · Palmless Wisp</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161d27; --line:#2a3546;
+    --text:#e6edf3; --muted:#8b98a9; --accent:#5eead4; --accent2:#7aa2ff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:radial-gradient(1200px 800px at 50% 20%,#182230 0%,var(--bg) 60%);
+    color:var(--text); font-family:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+    min-height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    padding:16px; gap:12px;
+  }
+  #wrap{position:relative; width:min(920px,96vw);}
+  canvas{
+    display:block; width:100%; height:auto; border-radius:14px;
+    background:#0f151d; border:1px solid var(--line);
+    box-shadow:0 20px 60px rgba(0,0,0,.55);
+  }
+  #hud{
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    width:100%; padding:8px 4px; flex-wrap:wrap;
+  }
+  #hud .left{display:flex; align-items:center; gap:12px;}
+  #levelLabel{font-weight:600; letter-spacing:.04em;}
+  #pulseBox{display:flex; align-items:center; gap:8px; color:var(--muted); font-size:13px;}
+  #pulseBar{width:110px; height:8px; border-radius:99px; background:#222c39; overflow:hidden;}
+  #pulseFill{height:100%; width:100%; background:linear-gradient(90deg,var(--accent),var(--accent2)); border-radius:99px; transition:width .1s linear;}
+  button{
+    background:var(--panel); color:var(--text); border:1px solid var(--line);
+    border-radius:10px; padding:8px 14px; font-size:14px; cursor:pointer; transition:.15s;
+  }
+  button:hover{border-color:var(--accent); color:var(--accent);}
+  #hud .right{display:flex; gap:8px;}
+  .overlay{
+    position:absolute; inset:0; border-radius:14px; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:16px; text-align:center; padding:28px;
+    background:rgba(9,13,18,.82); backdrop-filter:blur(6px);
+  }
+  .overlay.hidden{display:none;}
+  .overlay h1{font-size:clamp(28px,5vw,44px); letter-spacing:.06em;}
+  .overlay .sub{color:var(--muted); max-width:560px; line-height:1.7;}
+  .overlay .how{color:#c4cfdb; max-width:560px; line-height:1.7; font-size:14px;}
+  .overlay .controls{color:var(--muted); font-size:13px;}
+  .big{
+    background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#06231d;
+    border:none; font-weight:700; padding:12px 26px; font-size:16px; border-radius:12px;
+  }
+  .big:hover{filter:brightness(1.1); color:#06231d;}
+  .tag{position:absolute; top:14px; right:18px; color:var(--muted); font-size:12px;}
+</style>
+</head>
+<body>
+  <div id="wrap">
+    <canvas id="game" width="924" height="396"></canvas>
+
+    <div id="hud">
+      <div class="left">
+        <span id="levelLabel"></span>
+        <div id="pulseBox">
+          <span data-i18n="pulse"></span>
+          <div id="pulseBar"><div id="pulseFill"></div></div>
+        </div>
+      </div>
+      <div class="right">
+        <button id="btnRestart" data-i18n="restart"></button>
+        <button id="btnLang"></button>
+      </div>
+    </div>
+
+    <div id="title" class="overlay">
+      <div class="tag">Theme: No Hand</div>
+      <h1 data-i18n="title"></h1>
+      <p class="sub" data-i18n="subtitle"></p>
+      <p class="how" data-i18n="how"></p>
+      <p class="controls" data-i18n="controls"></p>
+      <button id="btnStart" class="big" data-i18n="start"></button>
+    </div>
+
+    <div id="win" class="overlay hidden">
+      <h1 data-i18n="win"></h1>
+      <button id="btnNext" class="big" data-i18n="next"></button>
+    </div>
+  </div>
+
+<script>
+/* =====================================================================
+ * 无掌浮灵 / Palmless Wisp
+ * Theme: "No Hand" — the player is a handless wisp; there is no grab,
+ * no cursor manipulation. Interaction = body collision + aura pulse.
+ * ===================================================================== */
+
+// ---------- i18n ----------
+const I18N = {
+  zh: {
+    title: "无掌浮灵",
+    subtitle: "你没有双手，也没有可以抓取的光标。推动、顶撞、震荡——用身体去感受这个世界。",
+    how: "不能抓取、不能提拉：把木箱推上踏板，把铜球送进凹槽，撞动拨杆，避开尖刺，抵达出口。重柜只能靠身体持续顶撞，灵压只能推动轻物。",
+    controls: "移动：WASD / 方向键　·　灵压脉冲：Shift / 空格　·　重开本关：R",
+    start: "开始游戏",
+    restart: "重开本关",
+    next: "下一关",
+    win: "本关通过！",
+    level: "关卡",
+    pulse: "灵压",
+    langBtn: "English",
+    levelNames: ["浮推", "铜球归位", "重柜与拨杆"]
+  },
+  en: {
+    title: "Palmless Wisp",
+    subtitle: "You have no hands, and no grab cursor. Shove, bump, shockwave — feel the world with your body alone.",
+    how: "No pick-up, no lifting: push crates onto plates, roll the ball into its socket, bump the lever, dodge spikes, reach the exit. Heavy crates only yield to sustained body pressure; the aura pulse moves light things only.",
+    controls: "Move: WASD / Arrows · Aura Pulse: Shift / Space · Restart: R",
+    start: "Start",
+    restart: "Restart",
+    next: "Next",
+    win: "Level cleared!",
+    level: "Level",
+    pulse: "Pulse",
+    langBtn: "中文",
+    levelNames: ["Body Push", "Brass Ball", "Heavy & Lever"]
+  }
+};
+
+let lang = localStorage.getItem("pw-lang") || "zh";
+if (lang !== "zh" && lang !== "en") lang = "zh";
+
+function t(key){ return I18N[lang][key]; }
+
+function applyI18n(){
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    el.textContent = t(el.dataset.i18n);
+  });
+  document.getElementById("btnLang").textContent = t("langBtn");
+  renderHud();
+}
+
+// ---------- constants ----------
+const TILE = 44, COLS = 21, ROWS = 9;
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+// ---------- levels ----------
+// # wall  . floor  P wisp  C light crate  H heavy crate  B ball
+// S plate  T socket  L lever  X spikes  E exit
+// G plate-gate  Q socket-gate  D lever-gate
+const LEVELS = [
+[
+"#####################",
+"#..................#",
+"#.P.......C.........#",
+"#.........#.........#",
+"#.........#.S...G..E#",
+"#.........#.........#",
+"#.........#.........#",
+"#..................#",
+"#####################"
+],
+[
+"#####################",
+"#.P........B........#",
+"#..........#........#",
+"#..........#...X....#",
+"#..........#...X....#",
+"#..........#..T..Q.E#",
+"#..........#...X....#",
+"#..................#",
+"#####################"
+],
+[
+"#####################",
+"#.P..L.....H........#",
+"#..................#",
+"#....S..............#",
+"#..................#",
+"#..............D.G.E#",
+"#..................#",
+"#..................#",
+"#####################"
+]
+];
+
+// ---------- state ----------
+let levelIndex = 0;
+let bodies = [], walls = [], plates = [], sockets = [], levers = [], spikes = [], gates = [];
+let exit = null, player = null, ball = null;
+let pulseCd = 0, pulseRings = [], trail = [];
+let state = "title"; // title | play | win
+let flash = 0;
+let keys = {};
+
+// ---------- level parsing ----------
+function loadLevel(i){
+  bodies = []; walls = []; plates = []; sockets = []; levers = []; spikes = []; gates = [];
+  pulseRings = []; trail = []; pulseCd = 0; flash = 0;
+  const map = LEVELS[i];
+  for(let r=0;r<ROWS;r++){
+    let row = map[r] || "";
+    if(row.length < COLS) row = row.padEnd(COLS-1, ".") + "#";
+    for(let c=0;c<COLS;c++){
+      const ch = row[c] || ".";
+      const x = c*TILE, y = r*TILE;
+      switch(ch){
+        case "#":
+          walls.push({x,y,w:TILE,h:TILE}); break;
+        case "P":
+          player = {type:"player", x:x+TILE/2, y:y+TILE/2, vx:0, vy:0, r:13, m:1, facing:0};
+          bodies.push(player); break;
+        case "C":
+          bodies.push({type:"crate", x:x+TILE/2, y:y+TILE/2, vx:0, vy:0, r:17, m:1.2}); break;
+        case "H":
+          bodies.push({type:"heavy", x:x+TILE/2, y:y+TILE/2, vx:0, vy:0, r:18, m:3.2}); break;
+        case "B":
+          ball = {type:"ball", x:x+TILE/2, y:y+TILE/2, vx:0, vy:0, r:14, m:0.8};
+          bodies.push(ball); break;
+        case "S":
+          plates.push({x:x+6, y:y+TILE/2-8, w:TILE-12, h:16, pressed:false}); break;
+        case "T":
+          sockets.push({x:x+TILE/2, y:y+TILE/2, filled:false}); break;
+        case "L":
+          levers.push({x:x+TILE/2, y:y+TILE/2, on:false, cd:0}); break;
+        case "X":
+          spikes.push({x:x+4, y:y+TILE/2-16, w:TILE-8, h:32}); break;
+        case "E":
+          exit = {x:x+TILE/2, y:y+TILE/2}; break;
+        case "G": gates.push({c,r,type:"G"}); break;
+        case "Q": gates.push({c,r,type:"Q"}); break;
+        case "D": gates.push({c,r,type:"D"}); break;
+      }
+    }
+  }
+  renderHud();
+}
+
+function gateOpen(g){
+  if(g.type === "G") return plates.some(p=>p.pressed);
+  if(g.type === "Q") return sockets.some(s=>s.filled);
+  if(g.type === "D") return levers.some(l=>l.on);
+  return false;
+}
+
+function gateRect(g){
+  return {x:g.c*TILE+6, y:g.r*TILE+4, w:TILE-12, h:TILE-8};
+}
+
+// ---------- physics ----------
+function solidRects(){
+  const out = walls.slice();
+  for(const g of gates) if(!gateOpen(g)) out.push(gateRect(g));
+  return out;
+}
+
+function collideCircleRect(b, r){
+  const cx = Math.max(r.x, Math.min(b.x, r.x+r.w));
+  const cy = Math.max(r.y, Math.min(b.y, r.y+r.h));
+  const dx = b.x-cx, dy = b.y-cy;
+  const d2 = dx*dx+dy*dy;
+  if(d2 > b.r*b.r) return false;
+  let d = Math.sqrt(d2);
+  let nx, ny;
+  if(d < 0.0001){
+    // center inside rect: push along smallest penetration axis
+    const left=b.x-r.x, right=r.x+r.w-b.x, top=b.y-r.y, bottom=r.y+r.h-b.y;
+    const min=Math.min(left,right,top,bottom);
+    if(min===left){nx=-1;ny=0;b.x=r.x-b.r;}
+    else if(min===right){nx=1;ny=0;b.x=r.x+r.w+b.r;}
+    else if(min===top){nx=0;ny=-1;b.y=r.y-b.r;}
+    else {nx=0;ny=1;b.y=r.y+r.h+b.r;}
+  } else {
+    nx=dx/d; ny=dy/d;
+    const overlap=b.r-d;
+    b.x+=nx*overlap; b.y+=ny*overlap;
+  }
+  const vn=b.vx*nx+b.vy*ny;
+  if(vn<0){
+    const rest=b.type==="ball"?0.55:0.12;
+    b.vx-=(1+rest)*vn*nx;
+    b.vy-=(1+rest)*vn*ny;
+  }
+  return true;
+}
+
+function collideBodies(a,b){
+  const dx=b.x-a.x, dy=b.y-a.y;
+  const d=Math.hypot(dx,dy)||0.001;
+  const min=a.r+b.r;
+  if(d>=min) return;
+  const nx=dx/d, ny=dy/d;
+  const overlap=min-d, total=a.m+b.m;
+  a.x-=nx*overlap*(b.m/total); a.y-=ny*overlap*(b.m/total);
+  b.x+=nx*overlap*(a.m/total); b.y+=ny*overlap*(a.m/total);
+  const rvx=b.vx-a.vx, rvy=b.vy-a.vy;
+  const vn=rvx*nx+rvy*ny;
+  if(vn<0){
+    const rest=0.18;
+    const j=-(1+rest)*vn/(1/a.m+1/b.m);
+    a.vx-=j*nx/a.m; a.vy-=j*ny/a.m;
+    b.vx+=j*nx/b.m; b.vy+=j*ny/b.m;
+  }
+}
+
+function circleRectOverlap(b,r){
+  const cx=Math.max(r.x,Math.min(b.x,r.x+r.w));
+  const cy=Math.max(r.y,Math.min(b.y,r.y+r.h));
+  const dx=b.x-cx, dy=b.y-cy;
+  return dx*dx+dy*dy < b.r*b.r;
+}
+
+function castPulse(){
+  if(pulseCd>0 || state!=="play") return;
+  pulseCd=2.5;
+  pulseRings.push({x:player.x,y:player.y,r:12,alpha:1});
+  for(const b of bodies){
+    if(b===player) continue;
+    const dx=b.x-player.x, dy=b.y-player.y;
+    const d=Math.hypot(dx,dy)||1;
+    if(d<150){
+      const power=b.type==="heavy"?0.9:(b.type==="ball"?3.6:3.0);
+      const f=(1-d/150)*power;
+      b.vx+=dx/d*f; b.vy+=dy/d*f;
+    }
+  }
+}
+
+function die(){
+  flash=12;
+  loadLevel(levelIndex);
+}
+
+// ---------- update ----------
+function update(){
+  if(state!=="play") return;
+  if(pulseCd>0) pulseCd-=1/60;
+  if(flash>0) flash--;
+
+  // player thrust
+  let ax=0, ay=0;
+  if(keys["arrowleft"]||keys["a"]) ax-=1;
+  if(keys["arrowright"]||keys["d"]) ax+=1;
+  if(keys["arrowup"]||keys["w"]) ay-=1;
+  if(keys["arrowdown"]||keys["s"]) ay+=1;
+  const ACC=0.32, MAX=3.3;
+  player.vx+=ax*ACC; player.vy+=ay*ACC;
+  player.vx*=0.955; player.vy*=0.955;
+  const sp=Math.hypot(player.vx,player.vy);
+  if(sp>MAX){player.vx=player.vx/sp*MAX; player.vy=player.vy/sp*MAX;}
+
+  // integrate bodies
+  const rects=solidRects();
+  for(const b of bodies){
+    b.x+=b.vx; b.y+=b.vy;
+    for(const r of rects) collideCircleRect(b,r);
+    b.vx*= b.type==="ball"?0.99:0.985;
+    b.vy*= b.type==="ball"?0.99:0.985;
+  }
+  // body-body
+  for(let i=0;i<bodies.length;i++)
+    for(let j=i+1;j<bodies.length;j++)
+      collideBodies(bodies[i],bodies[j]);
+
+  // trail
+  trail.push({x:player.x,y:player.y});
+  if(trail.length>14) trail.shift();
+
+  // plates
+  for(const p of plates){
+    p.pressed=bodies.some(b=>
+      (b.type==="crate"||b.type==="heavy"||b.type==="ball") &&
+      Math.abs(b.x-(p.x+p.w/2))<p.w/2+b.r*0.5 &&
+      Math.abs(b.y-(p.y+p.h/2))<p.h/2+b.r*0.5
+    );
+  }
+  // sockets
+  if(ball){
+    for(const s of sockets){
+      const d=Math.hypot(ball.x-s.x,ball.y-s.y);
+      s.filled=d<26 && Math.hypot(ball.vx,ball.vy)<1.4;
+      if(s.filled){ball.vx*=0.82; ball.vy*=0.82;}
+    }
+  }
+  // levers
+  for(const l of levers){
+    if(l.cd>0) l.cd--;
+    for(const b of bodies){
+      if(Math.hypot(b.x-l.x,b.y-l.y)<b.r+15 && l.cd<=0){
+        l.on=!l.on; l.cd=45; break;
+      }
+    }
+  }
+  // spikes
+  for(const x of spikes){
+    if(circleRectOverlap(player,x)){ die(); return; }
+  }
+  // exit
+  if(exit && Math.hypot(player.x-exit.x,player.y-exit.y)<player.r+16){
+    state="win";
+    document.getElementById("win").classList.remove("hidden");
+  }
+  // pulse rings
+  for(const ring of pulseRings){ ring.r+=7; ring.alpha-=0.03; }
+  pulseRings=pulseRings.filter(r=>r.alpha>0);
+
+  renderHud();
+}
+
+// ---------- render ----------
+function render(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  // floor
+  ctx.fillStyle="#0f151d";
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.strokeStyle="rgba(255,255,255,0.03)";
+  for(let c=0;c<=COLS;c++){ctx.beginPath();ctx.moveTo(c*TILE,0);ctx.lineTo(c*TILE,ROWS*TILE);ctx.stroke();}
+  for(let r=0;r<=ROWS;r++){ctx.beginPath();ctx.moveTo(0,r*TILE);ctx.lineTo(COLS*TILE,r*TILE);ctx.stroke();}
+
+  // walls
+  for(const w of walls){
+    ctx.fillStyle="#222c39";
+    ctx.fillRect(w.x,w.y,w.w,w.h);
+    ctx.fillStyle="#2e3a4a";
+    ctx.fillRect(w.x+3,w.y+3,w.w-6,w.h-6);
+  }
+  // plates
+  for(const p of plates){
+    ctx.fillStyle=p.pressed?"#37b89a":"#3a4656";
+    ctx.fillRect(p.x,p.y,p.w,p.h);
+    ctx.fillStyle=p.pressed?"#7ff0d8":"#55647a";
+    ctx.fillRect(p.x+4,p.y+4,p.w-8,p.h-8);
+  }
+  // sockets
+  for(const s of sockets){
+    ctx.beginPath(); ctx.arc(s.x,s.y,22,0,Math.PI*2);
+    ctx.fillStyle=s.filled?"#2f7d6b":"#26313d"; ctx.fill();
+    ctx.lineWidth=3; ctx.strokeStyle=s.filled?"#7ff0d8":"#4a586b"; ctx.stroke();
+  }
+  // levers
+  for(const l of levers){
+    ctx.strokeStyle="#6b7889"; ctx.lineWidth=5;
+    ctx.beginPath(); ctx.moveTo(l.x,l.y+10); ctx.lineTo(l.x,l.y-8); ctx.stroke();
+    ctx.beginPath(); ctx.arc(l.x+(l.on?6:-6),l.y-10,7,0,Math.PI*2);
+    ctx.fillStyle=l.on?"#5eead4":"#e06c75"; ctx.fill();
+  }
+  // spikes
+  for(const x of spikes){
+    ctx.fillStyle="#c9485b";
+    const n=3, sw=x.w/n;
+    for(let i=0;i<n;i++){
+      ctx.beginPath();
+      ctx.moveTo(x.x+i*sw, x.y+x.h);
+      ctx.lineTo(x.x+i*sw+sw/2, x.y);
+      ctx.lineTo(x.x+(i+1)*sw, x.y+x.h);
+      ctx.fill();
+    }
+  }
+  // gates
+  for(const g of gates){
+    const open=gateOpen(g);
+    const r=gateRect(g);
+    if(open){
+      ctx.strokeStyle="rgba(94,234,212,0.25)"; ctx.lineWidth=2;
+      ctx.strokeRect(r.x,r.y,r.w,r.h);
+    } else {
+      ctx.fillStyle="#43506a";
+      ctx.fillRect(r.x,r.y,r.w,r.h);
+      ctx.strokeStyle="#5c6b86"; ctx.lineWidth=2;
+      for(let i=1;i<3;i++){
+        ctx.beginPath(); ctx.moveTo(r.x+r.w*i/3,r.y); ctx.lineTo(r.x+r.w*i/3,r.y+r.h); ctx.stroke();
+      }
+    }
+  }
+  // exit portal
+  if(exit){
+    const pulse=1+Math.sin(Date.now()/300)*0.08;
+    ctx.beginPath(); ctx.arc(exit.x,exit.y,18*pulse,0,Math.PI*2);
+    ctx.fillStyle="rgba(122,162,255,0.25)"; ctx.fill();
+    ctx.lineWidth=3; ctx.strokeStyle="#7aa2ff"; ctx.stroke();
+    ctx.beginPath(); ctx.arc(exit.x,exit.y,8*pulse,0,Math.PI*2);
+    ctx.fillStyle="#cfe0ff"; ctx.fill();
+  }
+  // pulse rings
+  for(const ring of pulseRings){
+    ctx.beginPath(); ctx.arc(ring.x,ring.y,ring.r,0,Math.PI*2);
+    ctx.strokeStyle=`rgba(94,234,212,${ring.alpha})`; ctx.lineWidth=3; ctx.stroke();
+  }
+  // bodies
+  for(const b of bodies){
+    if(b.type==="crate"){
+      ctx.fillStyle="#a9794a";
+      ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2); ctx.fill();
+      ctx.strokeStyle="#7d5732"; ctx.lineWidth=3; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(b.x-b.r+4,b.y); ctx.lineTo(b.x+b.r-4,b.y); ctx.stroke();
+    } else if(b.type==="heavy"){
+      ctx.fillStyle="#6d7888";
+      ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2); ctx.fill();
+      ctx.strokeStyle="#454f5d"; ctx.lineWidth=4; ctx.stroke();
+      ctx.fillStyle="#454f5d";
+      ctx.beginPath(); ctx.arc(b.x,b.y,6,0,Math.PI*2); ctx.fill();
+    } else if(b.type==="ball"){
+      ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2);
+      const grad=ctx.createRadialGradient(b.x-4,b.y-4,2,b.x,b.y,b.r);
+      grad.addColorStop(0,"#f4d58d"); grad.addColorStop(1,"#b8860b");
+      ctx.fillStyle=grad; ctx.fill();
+    }
+  }
+  // player trail + wisp
+  if(player){
+    for(let i=0;i<trail.length;i++){
+      const tr=trail[i], a=i/trail.length*0.35;
+      ctx.beginPath(); ctx.arc(tr.x,tr.y,player.r*(0.4+i/trail.length*0.5),0,Math.PI*2);
+      ctx.fillStyle=`rgba(94,234,212,${a})`; ctx.fill();
+    }
+    ctx.beginPath(); ctx.arc(player.x,player.y,player.r+6,0,Math.PI*2);
+    ctx.fillStyle="rgba(94,234,212,0.18)"; ctx.fill();
+    ctx.beginPath(); ctx.arc(player.x,player.y,player.r,0,Math.PI*2);
+    ctx.fillStyle="#5eead4"; ctx.fill();
+    ctx.beginPath(); ctx.arc(player.x-4,player.y-4,4,0,Math.PI*2);
+    ctx.fillStyle="#dffff8"; ctx.fill();
+  }
+  // death flash
+  if(flash>0){
+    ctx.fillStyle=`rgba(224,108,117,${flash/24})`;
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+  }
+}
+
+function renderHud(){
+  document.getElementById("levelLabel").textContent =
+    t("level") + " " + (levelIndex+1) + " · " + t("levelNames")[levelIndex];
+  const fill=document.getElementById("pulseFill");
+  fill.style.width=(pulseCd<=0?100:(1-pulseCd/2.5)*100)+"%";
+}
+
+// ---------- main loop ----------
+function loop(){
+  update();
+  render();
+  requestAnimationFrame(loop);
+}
+
+// ---------- input ----------
+window.addEventListener("keydown", e=>{
+  const k=e.key.toLowerCase();
+  keys[k]=true;
+  if(["arrowleft","arrowright","arrowup","arrowdown"," "].includes(k)) e.preventDefault();
+  if(k===" "||k==="shift") castPulse();
+  if(k==="r") loadLevel(levelIndex);
+});
+window.addEventListener("keyup", e=>{ keys[e.key.toLowerCase()]=false; });
+
+document.getElementById("btnStart").addEventListener("click", ()=>{
+  state="play";
+  document.getElementById("title").classList.add("hidden");
+  loadLevel(levelIndex);
+});
+document.getElementById("btnRestart").addEventListener("click", ()=>loadLevel(levelIndex));
+document.getElementById("btnNext").addEventListener("click", ()=>{
+  document.getElementById("win").classList.add("hidden");
+  levelIndex=(levelIndex+1)%LEVELS.length;
+  state="play";
+  loadLevel(levelIndex);
+});
+document.getElementById("btnLang").addEventListener("click", ()=>{
+  lang = lang==="zh"?"en":"zh";
+  localStorage.setItem("pw-lang",lang);
+  applyI18n();
+});
+
+// ---------- boot ----------
+applyI18n();
+loadLevel(0);
+state="title";
+loop();
+</script>
+</body>
+</html>
